@@ -1,7 +1,7 @@
 # XLogger
 
-[![Version](https://img.shields.io/badge/version-0.0.5-blue.svg)](https://github.com/yourusername/XLogger)
-[![Platform](https://img.shields.io/badge/platform-iOS%2012.0%2B-lightgrey.svg)](https://github.com/yourusername/XLogger)
+[![Version](https://img.shields.io/badge/version-0.0.7-blue.svg)](https://github.com/FeliksLv01/XLogger)
+[![Platform](https://img.shields.io/badge/platform-iOS%2015.0%2B-lightgrey.svg)](https://github.com/FeliksLv01/XLogger)
 [![License](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
 
 XLogger 是一个基于 Mars XLog 的 iOS 日志框架，集成了 CocoaLumberjack，为 iOS 应用提供高性能、可配置的日志记录解决方案。
@@ -13,7 +13,17 @@ XLogger 是一个基于 Mars XLog 的 iOS 日志框架，集成了 CocoaLumberja
 - 📦 **压缩**: 支持 Zlib 和 Zstd 压缩算法，日志目录支持导出为压缩包。
 - 🔧 **可配置**: 灵活的配置选项，满足不同场景需求
 - 🔌 **兼容**: 完全兼容 CocoaLumberjack，无缝集成现有项目
-- 📱 **iOS 优化**: 专为 iOS 平台优化，支持 iOS 12.0+
+- 📱 **iOS 优化**: 专为 iOS 平台优化，支持 iOS 15.0+
+
+## 0.0.7 更新
+
+- 最低支持 iOS 15.0。
+- 更新 Mars XCFramework，包含 iOS arm64 和模拟器 arm64，统一启用 `-fapplication-extension`。
+- XLogger Pod 启用 `APPLICATION_EXTENSION_API_ONLY=YES`，主 App 和 extension 可共用同一份库。
+- 补齐 `c++`、`z` 和 `SystemConfiguration` 链接依赖。
+- Mars 基于 [feat/build_xlog_only](https://github.com/FeliksLv01/mars/tree/8615f53ec4d4c5572a68598f7c14d77ca8873fc1) 构建。
+
+如需由主 App 回捞 extension 日志，仍需适配共享日志目录和结束前同步刷新；本次更新未调整这两个接口。
 
 ## 安装
 
@@ -22,7 +32,7 @@ XLogger 是一个基于 Mars XLog 的 iOS 日志框架，集成了 CocoaLumberja
 在你的 `Podfile` 中添加：
 
 ```ruby
-pod 'XLogger', :git => 'git@github.com:FeliksLv01/XLogger.git', :tag => '0.0.6'
+pod 'XLogger', :git => 'git@github.com:FeliksLv01/XLogger.git', :tag => '0.0.7'
 ```
 
 然后运行：
@@ -35,8 +45,8 @@ pod install
 
 1. 下载项目源码
 2. 将 `Sources/XLogger` 文件夹拖入你的项目
-3. 将 `Frameworks/mars.framework` 添加到项目中
-4. 添加 CocoaLumberjack 依赖
+3. 将 `XCFrameworks/mars.xcframework` 添加到项目中
+4. 添加 CocoaLumberjack 和 SSZipArchive 依赖
 
 ## 使用方法
 

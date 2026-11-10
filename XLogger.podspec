@@ -1,6 +1,6 @@
 Pod::Spec.new do |spec|
   spec.name         = "XLogger"
-  spec.version      = "0.0.6"
+  spec.version      = "0.0.7"
   spec.summary      = "A logging framework based on Mars XLog"
   spec.description  = "XLogger is a logging framework that integrates Mars XLog with CocoaLumberjack for iOS applications."
   
@@ -8,7 +8,7 @@ Pod::Spec.new do |spec|
   spec.license      = { :type => "MIT", :file => "LICENSE" }
   spec.author       = { "Your Name" => "your.email@example.com" }
   
-  spec.ios.deployment_target = '12.0'
+  spec.ios.deployment_target = '15.0'
   spec.source       = { :git => "https://github.com/FeliksLv01/XLogger.git", :tag => "#{spec.version}" }
   
   spec.source_files = "Sources/XLogger/*.{h,mm,m}"
@@ -19,12 +19,13 @@ Pod::Spec.new do |spec|
   spec.dependency "CocoaLumberjack"
   spec.dependency "SSZipArchive"
   
-  spec.library = 'c++'
-  spec.library = 'z'
+  spec.libraries = 'c++', 'z'
+  spec.frameworks = 'SystemConfiguration'
   
   spec.pod_target_xcconfig = {
     'CLANG_CXX_LANGUAGE_STANDARD' => 'c++17',
     'CLANG_CXX_LIBRARY' => 'libc++',
+    'APPLICATION_EXTENSION_API_ONLY' => 'YES',
     'EXCLUDED_ARCHS[sdk=iphonesimulator*]' => 'x86_64',
   }
 end
