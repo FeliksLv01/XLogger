@@ -6,7 +6,12 @@
 //
 
 #import <Foundation/Foundation.h>
+#if __has_include(<CocoaLumberjack/CocoaLumberjack.h>)
 #import <CocoaLumberjack/CocoaLumberjack.h>
+#else
+#import <CocoaLumberjack/DDLog.h>
+#import <CocoaLumberjack/DDLogMacros.h>
+#endif
 
 NS_ASSUME_NONNULL_BEGIN
 
@@ -28,7 +33,7 @@ typedef NS_ENUM(NSUInteger, MarsXLoggerLevel) {
 /// MarsXLogger 配置类
 @interface MarsXLoggerConfig : NSObject
 
-/// 日志写入目录
+/// 相对日志目录，iOS 基于 Documents，macOS 基于 Library/Logs/<应用标识>。
 @property (nonatomic, copy) NSString *logDir;
 
 /// 日志文件名前缀
@@ -36,6 +41,12 @@ typedef NS_ENUM(NSUInteger, MarsXLoggerLevel) {
 
 /// 缓存天数
 @property (nonatomic, assign) NSUInteger cacheDays;
+
+/// 单卷分卷阈值（字节），默认 0。Mars 在文件超限后的下一批写入时分卷。
+@property (nonatomic, assign) uint64_t maximumFileSize;
+
+/// 同目录、同前缀的 .xlog 总配额（字节），默认 0 表示不限。始终保留最新一卷。
+@property (nonatomic, assign) uint64_t logFilesDiskQuota;
 
 /// 加密公钥
 @property (nonatomic, copy) NSString *pubKey;

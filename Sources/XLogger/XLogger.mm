@@ -5,13 +5,27 @@
 //  Created by FeliksLv on 2025/10/6.
 //
 
-#import "XLogger.h"
+#import "include/XLogger/XLogger.h"
+
+#import <TargetConditionals.h>
+#import <sys/stat.h>
+#import <unistd.h>
 
 #import <mars/xlog/appender.h>
 #import <mars/xlog/xlogger.h>
 #import <mars/xlog/xloggerbase.h>
 
+#if SWIFT_PACKAGE
+#import <ZipArchive.h>
+#else
 #import <SSZipArchive/SSZipArchive.h>
+#endif
+
+#if TARGET_OS_OSX
+static NSString *XLoggerAppIdentifier(void) {
+    return NSBundle.mainBundle.bundleIdentifier ?: NSProcessInfo.processInfo.processName;
+}
+#endif
 
 @implementation MarsXLoggerConfig
 
@@ -93,6 +107,9 @@
 
 @interface MarsXLogger ()
 @property (nonatomic, copy) NSString *logDir;
+@property (nonatomic, copy) NSString *namePrefix;
+@property (nonatomic) uint64_t diskQuota;
+@property (nonatomic, strong) dispatch_source_t quotaTimer;
 @property (nonatomic) MarsXLoggerDefaultFormatter *defaultFormatter;
 @end
 
@@ -108,14 +125,23 @@
 }
 
 - (void)setupXLog:(MarsXLoggerConfig *)config {
-    // 设置 XLog 配置
+    // Mars ignores a second open. Keep cleanup scoped to the original session too.
+    if (self.namePrefix) return;
+    self.namePrefix = config.namePrefix ?: @"xlog";
+    self.diskQuota = config.logFilesDiskQuota;
     mars::xlog::XLogConfig xlogConfig;
     xlogConfig.mode_ = mars::xlog::kAppenderAsync;
-    NSString* logPath = [[NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, YES) objectAtIndex:0] stringByAppendingString:config.logDir];
+#if TARGET_OS_OSX
+    NSString *library = NSSearchPathForDirectoriesInDomains(NSLibraryDirectory, NSUserDomainMask, YES).firstObject;
+    NSString *baseDir = [[library stringByAppendingPathComponent:@"Logs"] stringByAppendingPathComponent:XLoggerAppIdentifier()];
+#else
+    NSString *baseDir = NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, YES).firstObject;
+#endif
+    NSString *logPath = [baseDir stringByAppendingPathComponent:config.logDir];
     self.logDir = logPath;
     
     xlogConfig.logdir_ = [logPath UTF8String];
-    xlogConfig.nameprefix_ = config.namePrefix ? [config.namePrefix UTF8String] : "xlog";
+    xlogConfig.nameprefix_ = self.namePrefix.UTF8String;
     xlogConfig.pub_key_ = [config.pubKey UTF8String];
     xlogConfig.compress_mode_ = (mars::xlog::TCompressMode)config.compressMode;
     xlogConfig.compress_level_ = (int)config.compressLevel;
@@ -129,7 +155,57 @@
     xlogger_SetLevel((TLogLevel)kLevelInfo);
 #endif
     
+    uint64_t threshold = config.maximumFileSize;
+    if (self.diskQuota && (!threshold || threshold > self.diskQuota)) {
+        threshold = self.diskQuota;
+    }
+    // Set before open so even startup writes use the new threshold.
+    mars::xlog::appender_set_max_file_size(threshold);
     mars::xlog::appender_open(xlogConfig);
+    if (self.diskQuota) {
+        [self trimLogFiles];
+        // Mars drains its own buffer independently of DDLog.flushLog().
+        self.quotaTimer = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, self.loggerQueue);
+        dispatch_source_set_timer(self.quotaTimer, dispatch_time(DISPATCH_TIME_NOW, 30 * NSEC_PER_SEC),
+                                  30 * NSEC_PER_SEC, NSEC_PER_SEC);
+        __weak MarsXLogger *weakLogger = self;
+        dispatch_source_set_event_handler(self.quotaTimer, ^{
+            [weakLogger trimLogFiles];
+        });
+        dispatch_resume(self.quotaTimer);
+    }
+}
+
+- (void)trimLogFiles {
+    @synchronized (self) {
+        if (!self.diskQuota) return;
+        NSString *prefix = [self.namePrefix stringByAppendingString:@"_"];
+        NSFileManager *manager = NSFileManager.defaultManager;
+        NSMutableDictionary<NSString *, NSNumber *> *sizes = [NSMutableDictionary dictionary];
+        uint64_t total = 0;
+        for (NSString *name in [manager contentsOfDirectoryAtPath:self.logDir error:nil]) {
+            if (![name hasPrefix:prefix]) continue;
+            NSString *suffix = [name substringFromIndex:prefix.length];
+            if ([suffix rangeOfString:@"^[0-9]{8}(_[1-9][0-9]*)?[.]xlog\\z"
+                              options:NSRegularExpressionSearch].location == NSNotFound) continue;
+            NSString *path = [self.logDir stringByAppendingPathComponent:name];
+            struct stat info;
+            if (lstat(path.fileSystemRepresentation, &info) != 0 || !S_ISREG(info.st_mode)) continue;
+            sizes[name] = @(info.st_size);
+            total += info.st_size;
+        }
+        if (total <= self.diskQuota) return;
+
+        // Mars names volumes prefix_YYYYMMDD[_N].xlog. Compare 2 before 10.
+        NSArray<NSString *> *names = [sizes.allKeys sortedArrayUsingComparator:^NSComparisonResult(NSString *a, NSString *b) {
+            return [a.stringByDeletingPathExtension compare:b.stringByDeletingPathExtension options:NSNumericSearch];
+        }];
+        for (NSUInteger i = 0; i + 1 < names.count && total > self.diskQuota; ++i) {
+            NSString *name = names[i];
+            NSString *path = [self.logDir stringByAppendingPathComponent:name];
+            if (unlink(path.fileSystemRepresentation) == 0) total -= sizes[name].unsignedLongLongValue;
+        }
+    }
 }
 
 - (nullable NSURL *)getLogPath {
@@ -139,8 +215,22 @@
     return nil;
 }
 
+- (void)flush {
+    mars::xlog::appender_flush_sync();
+    [self trimLogFiles];
+}
+
 - (void)close {
-    mars::xlog::appender_close();
+    @synchronized (self) {
+        if (self.quotaTimer) {
+            dispatch_source_cancel(self.quotaTimer);
+            self.quotaTimer = nil;
+        }
+        mars::xlog::appender_close();
+        [self trimLogFiles];
+        self.diskQuota = 0;
+        self.namePrefix = nil;
+    }
 }
 
 - (void)logMessage:(DDLogMessage *)logMessage {
@@ -169,7 +259,9 @@
     const char *filename = logMessage.file ? [logMessage.file.lastPathComponent UTF8String] : "";
     const char *funcname = [logMessage.function UTF8String] ?: "";
     
-    XLoggerInfo info;
+    XLoggerInfo info = {};
+    gettimeofday(&info.timeval, nullptr);
+    info.pid = info.tid = info.maintid = -1;
     info.level = level;
     info.line = (int)logMessage.line;
     info.filename = filename;
@@ -201,6 +293,9 @@
     }
     // 目标目录：Caches/xlog，生成压缩包前清空该目录
     NSString *cacheDir = [NSSearchPathForDirectoriesInDomains(NSCachesDirectory, NSUserDomainMask, YES) objectAtIndex:0];
+#if TARGET_OS_OSX
+    cacheDir = [cacheDir stringByAppendingPathComponent:XLoggerAppIdentifier()];
+#endif
     NSString *zipDir = [cacheDir stringByAppendingPathComponent:@"xlog"];
 
     if ([fileManager fileExistsAtPath:zipDir]) {

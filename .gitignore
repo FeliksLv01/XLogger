@@ -45,3 +45,8 @@ script/simulator/
 script/m1/
 script/os/
 
+
+# Swift Package Manager
+.build/
+.swiftpm/
+Package.resolved
